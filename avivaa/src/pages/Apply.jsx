@@ -8,8 +8,11 @@ import {
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import logo from "../assets/logo.jpeg";
+import { prepareUploadFile } from "../utils/fileUpload";
+import { loadApplySession, saveApplySession, clearApplySession } from "../utils/applySession";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+const APPLY_SESSION_KEY = "avivaa_apply_session_v1";
 
 // Stylized top Indian banks with simulated SVG logos for premium Awwwards look
 const INDIAN_BANKS = [
@@ -119,14 +122,17 @@ const getClosestAmount = (amount) => {
 
 export default function Apply() {
   const navigate = useNavigate();
-  const [step, setStep] = useState(1); // 1: Login, 2: Personal Details, 3: Loan Eligibility, 4: Loan Config, 5: Document Upload, 6: Selfie Verification, 7: Bank Details, 8: Success
+  const [savedSession] = useState(() => loadApplySession(APPLY_SESSION_KEY));
+
+
+  const [step, setStep] = useState(savedSession?.step || 1); // 1: Login, 2: Personal Details, 3: Loan Eligibility, 4: Loan Config, 5: Document Upload, 6: Selfie Verification, 7: Bank Details, 8: Success
   
   // --- STATE FOR STEPS ---
   
   // Step 1: Login
-  const [mobile, setMobile] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [mobile, setMobile] = useState(savedSession?.mobile || "");
+  const [email, setEmail] = useState(savedSession?.email || "");
+  const [password, setPassword] = useState(savedSession?.password || "");
   const [showPassword, setShowPassword] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -134,15 +140,15 @@ export default function Apply() {
   const [isSignUp, setIsSignUp] = useState(false);
 
   // Step 2: Personal Details
-  const [fullName, setFullName] = useState("");
-  const [panNumber, setPanNumber] = useState("");
-  const [aadhaarNumber, setAadhaarNumber] = useState("");
-  const [dob, setDob] = useState("");
-  const [employmentType, setEmploymentType] = useState("Salaried");
-  const [companyName, setCompanyName] = useState(""); // SALARIED ONLY
-  const [nomineeName, setNomineeName] = useState(""); // NOMINEE
-  const [nomineeRelation, setNomineeRelation] = useState("Spouse"); // NOMINEE RELATION
-  const [monthlyIncome, setMonthlyIncome] = useState("");
+  const [fullName, setFullName] = useState(savedSession?.fullName || "");
+  const [panNumber, setPanNumber] = useState(savedSession?.panNumber || "");
+  const [aadhaarNumber, setAadhaarNumber] = useState(savedSession?.aadhaarNumber || "");
+  const [dob, setDob] = useState(savedSession?.dob || "");
+  const [employmentType, setEmploymentType] = useState(savedSession?.employmentType || "Salaried");
+  const [companyName, setCompanyName] = useState(savedSession?.companyName || ""); // SALARIED ONLY
+  const [nomineeName, setNomineeName] = useState(savedSession?.nomineeName || ""); // NOMINEE
+  const [nomineeRelation, setNomineeRelation] = useState(savedSession?.nomineeRelation || "Spouse"); // NOMINEE RELATION
+  const [monthlyIncome, setMonthlyIncome] = useState(savedSession?.monthlyIncome || "");
   const [formErrors, setFormErrors] = useState({});
 
   // Step 3: Loan Eligibility Check / Processing Simulation (controlled by a timer)
@@ -150,8 +156,8 @@ export default function Apply() {
   const [processingStatusText, setProcessingStatusText] = useState("Establishing secure channel...");
 
   // Step 4: Loan Config
-  const [loanAmount, setLoanAmount] = useState(150000);
-  const [tenure, setTenure] = useState(12); // months
+  const [loanAmount, setLoanAmount] = useState(savedSession?.loanAmount || 150000);
+  const [tenure, setTenure] = useState(savedSession?.tenure || 12); // months
   const interestRate = 0.5; // 0.5% monthly flat
   const [showMobileSummary, setShowMobileSummary] = useState(false);
   
@@ -176,16 +182,18 @@ export default function Apply() {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const [cameraError, setCameraError] = useState(null);
+  const [uploadingField, setUploadingField] = useState(null);
+  const [uploadError, setUploadError] = useState("");
 
   // Step 6: Bank Account Details
-  const [bankName, setBankName] = useState("");
-  const [verifiedBankName, setVerifiedBankName] = useState(""); // VERIFIED BANK NAME (from IFSC lookup or selection)
-  const [selectedBankId, setSelectedBankId] = useState(""); // CUSTOM DROPDOWN SELECT
-  const [otherBankName, setOtherBankName] = useState(""); // FALLBACK FOR OTHER BANK
+  const [bankName, setBankName] = useState(savedSession?.bankName || "");
+  const [verifiedBankName, setVerifiedBankName] = useState(savedSession?.verifiedBankName || ""); // VERIFIED BANK NAME (from IFSC lookup or selection)
+  const [selectedBankId, setSelectedBankId] = useState(savedSession?.selectedBankId || ""); // CUSTOM DROPDOWN SELECT
+  const [otherBankName, setOtherBankName] = useState(savedSession?.otherBankName || ""); // FALLBACK FOR OTHER BANK
   const [showBankDropdown, setShowBankDropdown] = useState(false); // DROPDOWN OPEN/CLOSE
-  const [accountNumber, setAccountNumber] = useState("");
-  const [ifscCode, setIfscCode] = useState("");
-  const [accountHolder, setAccountHolder] = useState("");
+  const [accountNumber, setAccountNumber] = useState(savedSession?.accountNumber || "");
+  const [ifscCode, setIfscCode] = useState(savedSession?.ifscCode || "");
+  const [accountHolder, setAccountHolder] = useState(savedSession?.accountHolder || "");
   const [bankErrors, setBankErrors] = useState({});
 
   // Disbursal Bank form real-time validation checks
@@ -211,6 +219,136 @@ export default function Apply() {
   const [showDbPassword, setShowDbPassword] = useState(false);
   const prevStatusRef = useRef(null);
   const prevWithdrawalStatusRef = useRef(null);
+
+  // Navigate between steps while keeping browser history in sync so mobile Back moves between steps instead of exiting
+  const navigateToStep = (nextStep, { replace = false } = {}) => {
+    setUploadError("");
+    setStep(nextStep);
+    try {
+      const url = window.location.pathname + window.location.search;
+      const nextState = { ...(window.history.state || {}), applyStep: nextStep };
+      if (replace) {
+        window.history.replaceState(nextState, "", url);
+      } else {
+        window.history.pushState(nextState, "", url);
+      }
+    } catch {
+      // Ignore history API restrictions in embedded WebViews
+    }
+  };
+
+  useEffect(() => {
+    try {
+      const url = window.location.pathname + window.location.search;
+      window.history.replaceState(
+        { ...(window.history.state || {}), applyStep: step },
+        "",
+        url
+      );
+    } catch {
+      // Ignore history API restrictions
+    }
+
+    const handlePopState = (event) => {
+      const targetStep = event.state?.applyStep;
+      if (typeof targetStep === "number" && targetStep >= 1 && targetStep <= 8) {
+        if (videoRef.current && videoRef.current.srcObject) {
+          const tracks = videoRef.current.srcObject.getTracks();
+          tracks.forEach((track) => track.stop());
+          videoRef.current.srcObject = null;
+        }
+        setCameraActive(false);
+        setUploadError("");
+        setStep(targetStep === 3 ? 2 : targetStep);
+      }
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  // Persist non-file draft state across mobile browser tab reloads (e.g. returning from Gallery)
+  useEffect(() => {
+    if (step <= 1 || !mobile) {
+      if (step === 1) {
+        clearApplySession(APPLY_SESSION_KEY);
+      }
+      return;
+    }
+    saveApplySession(APPLY_SESSION_KEY, {
+      step,
+      mobile,
+      email,
+      password,
+      fullName,
+      panNumber,
+      aadhaarNumber,
+      dob,
+      employmentType,
+      companyName,
+      nomineeName,
+      nomineeRelation,
+      monthlyIncome,
+      loanAmount,
+      tenure,
+      bankName,
+      verifiedBankName,
+      selectedBankId,
+      otherBankName,
+      accountNumber,
+      ifscCode,
+      accountHolder,
+    });
+  }, [
+    step, mobile, email, password, fullName, panNumber, aadhaarNumber, dob,
+    employmentType, companyName, nomineeName, nomineeRelation, monthlyIncome,
+    loanAmount, tenure, bankName, verifiedBankName, selectedBankId,
+    otherBankName, accountNumber, ifscCode, accountHolder,
+  ]);
+
+  // Re-hydrate active application & previously uploaded KYC files after a mobile tab reload
+  useEffect(() => {
+    if (!savedSession?.mobile || savedSession.step < 2) return;
+    let cancelled = false;
+
+    const restoreFromServer = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/loans/status/${savedSession.mobile}`);
+        if (!response.ok || cancelled) return;
+        const loan = await response.json();
+        if (cancelled) return;
+
+        if (loan.password && savedSession.password && loan.password !== savedSession.password) {
+          clearApplySession(APPLY_SESSION_KEY);
+          setStep(1);
+          return;
+        }
+
+        setActiveDbLoan(loan);
+        if (loan.kycFiles) {
+          if (loan.kycFiles.panCard?.data) setPanFile(loan.kycFiles.panCard);
+          if (loan.kycFiles.aadhaarFront?.data) setAadhaarFrontFile(loan.kycFiles.aadhaarFront);
+          if (loan.kycFiles.aadhaarBack?.data) setAadhaarBackFile(loan.kycFiles.aadhaarBack);
+          if (loan.kycFiles.nomineeDoc?.data) setNomineeDocFile(loan.kycFiles.nomineeDoc);
+          if (loan.kycFiles.selfieImage) setSelfieImage(loan.kycFiles.selfieImage);
+        }
+        if (loan.fullName && !savedSession.fullName) setFullName(loan.fullName);
+        if (loan.email && !savedSession.email) setEmail(loan.email);
+        if (loan.dob && !savedSession.dob) setDob(loan.dob);
+        if (loan.panNumber && !savedSession.panNumber) setPanNumber(loan.panNumber);
+        if (loan.aadhaarNumber && !savedSession.aadhaarNumber) setAadhaarNumber(loan.aadhaarNumber);
+        if (loan.nomineeName && !savedSession.nomineeName) setNomineeName(loan.nomineeName);
+        if (loan.monthlyIncome && !savedSession.monthlyIncome) setMonthlyIncome(loan.monthlyIncome);
+      } catch (err) {
+        console.warn("Could not restore uploaded KYC draft from server:", err);
+      }
+    };
+
+    restoreFromServer();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Request Notification permission when entering step 8
   useEffect(() => {
@@ -430,10 +568,15 @@ export default function Apply() {
     }
   };
 
-  // Save application draft to backend with a newly uploaded file override
+  // Save application draft to backend with only the newly uploaded file to minimize payload size
   const saveDraftWithFile = async (fieldName, fileObj) => {
+    if (!mobile) {
+      setUploadError("Session mobile number is missing. Please sign in again.");
+      return false;
+    }
+    setUploadingField(fieldName);
+    setUploadError("");
     try {
-      const isSelfie = fieldName === 'selfieImage';
       const payload = {
         mobileNumber: mobile,
         fullName: fullName,
@@ -453,11 +596,7 @@ export default function Apply() {
         emi: Number(emi),
         interestRate: Number(interestRate),
         kycFiles: {
-          panCard: fieldName === 'panCard' ? fileObj : panFile,
-          aadhaarFront: fieldName === 'aadhaarFront' ? fileObj : aadhaarFrontFile,
-          aadhaarBack: fieldName === 'aadhaarBack' ? fileObj : aadhaarBackFile,
-          nomineeDoc: fieldName === 'nomineeDoc' ? fileObj : nomineeDocFile,
-          selfieImage: isSelfie ? fileObj : selfieImage
+          [fieldName]: fileObj
         },
         bankDetails: {
           accountHolder,
@@ -474,24 +613,30 @@ export default function Apply() {
         },
         body: JSON.stringify(payload)
       });
-      if (response.ok) {
-        console.log(`KYC file ${fieldName} saved successfully`);
-        // Refresh activeDbLoan state and sync URLs
-        const statusRes = await fetch(`${API_BASE_URL}/loans/status/${mobile}`);
-        if (statusRes.ok) {
-          const fullLoan = await statusRes.json();
-          setActiveDbLoan(fullLoan);
-          if (fullLoan.kycFiles) {
-            if (fullLoan.kycFiles.panCard?.data) setPanFile(fullLoan.kycFiles.panCard);
-            if (fullLoan.kycFiles.aadhaarFront?.data) setAadhaarFrontFile(fullLoan.kycFiles.aadhaarFront);
-            if (fullLoan.kycFiles.aadhaarBack?.data) setAadhaarBackFile(fullLoan.kycFiles.aadhaarBack);
-            if (fullLoan.kycFiles.nomineeDoc?.data) setNomineeDocFile(fullLoan.kycFiles.nomineeDoc);
-            if (fullLoan.kycFiles.selfieImage) setSelfieImage(fullLoan.kycFiles.selfieImage);
-          }
+      if (!response.ok) {
+        throw new Error("Upload failed on the server. Please try again.");
+      }
+      console.log(`KYC file ${fieldName} saved successfully`);
+      // Refresh activeDbLoan state and sync URLs
+      const statusRes = await fetch(`${API_BASE_URL}/loans/status/${mobile}`);
+      if (statusRes.ok) {
+        const fullLoan = await statusRes.json();
+        setActiveDbLoan(fullLoan);
+        if (fullLoan.kycFiles) {
+          if (fullLoan.kycFiles.panCard?.data) setPanFile(fullLoan.kycFiles.panCard);
+          if (fullLoan.kycFiles.aadhaarFront?.data) setAadhaarFrontFile(fullLoan.kycFiles.aadhaarFront);
+          if (fullLoan.kycFiles.aadhaarBack?.data) setAadhaarBackFile(fullLoan.kycFiles.aadhaarBack);
+          if (fullLoan.kycFiles.nomineeDoc?.data) setNomineeDocFile(fullLoan.kycFiles.nomineeDoc);
+          if (fullLoan.kycFiles.selfieImage) setSelfieImage(fullLoan.kycFiles.selfieImage);
         }
       }
+      return true;
     } catch (err) {
       console.warn("Failed to save draft with file:", err);
+      setUploadError(err.message || "Could not upload image. Please check your connection and try again.");
+      return false;
+    } finally {
+      setUploadingField(null);
     }
   };
 
@@ -520,20 +665,22 @@ export default function Apply() {
     }
   };
 
-  const handleFileChange = (file, setter, fieldName) => {
+  const handleFileChange = async (e, setter, fieldName) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const fileObj = {
-        name: file.name,
-        data: e.target.result
-      };
+
+    setUploadError("");
+    setUploadingField(fieldName);
+    try {
+      const fileObj = await prepareUploadFile(file);
       setter(fileObj);
-      
-      // Instantly upload this single file draft to backend
-      saveDraftWithFile(fieldName, fileObj);
-    };
-    reader.readAsDataURL(file);
+      await saveDraftWithFile(fieldName, fileObj);
+    } catch (err) {
+      console.warn("Failed to process selected file:", err);
+      setUploadError(err.message || "Unable to read the selected file. Please try another image.");
+      setUploadingField(null);
+    }
   };
 
   // --- HANDLERS ---
@@ -608,7 +755,7 @@ export default function Apply() {
             setActiveDbLoan(fullLoan);
           }
           setLoginError("");
-          setStep(2);
+          navigateToStep(2);
         } else {
           const errData = await applyRes.json();
           setLoginError(errData.error || "Failed to register account. Please try again.");
@@ -616,7 +763,7 @@ export default function Apply() {
       } catch (err) {
         console.warn("Could not reach backend, proceeding directly to Step 2", err);
         setLoginError("");
-        setStep(2);
+        navigateToStep(2);
       } finally {
         setPollingLoading(false);
       }
@@ -683,11 +830,11 @@ export default function Apply() {
               (loan.status && loan.status !== "Pending") ||
               loan.withdrawalTriggered
             ) {
-              setStep(8);
+              navigateToStep(8, { replace: true });
             } else if (loan.currentStep && loan.currentStep >= 2 && loan.currentStep < 8) {
-              setStep(loan.currentStep);
+              navigateToStep(loan.currentStep);
             } else {
-              setStep(2);
+              navigateToStep(2);
             }
           } else {
             setLoginError("Incorrect password. Please try again.");
@@ -753,13 +900,13 @@ export default function Apply() {
     }
 
     setFormErrors({});
-    setStep(3); // Proceed to Loan Eligibility Check
+    navigateToStep(3); // Proceed to Loan Eligibility Check
     saveDraft(3);
   };
 
   // Handle Loan Eligibility Check Proceed
   const handleLoanEligibilityProceed = () => {
-    setStep(4); // Go to Loan Config/Selection
+    navigateToStep(4, { replace: true }); // Go to Loan Config/Selection
     saveDraft(4);
   };
 
@@ -774,7 +921,7 @@ export default function Apply() {
           if (prev >= 100) {
             clearInterval(interval);
             setTimeout(() => {
-              setStep(4); // Advance to Loan Config/Selection
+              navigateToStep(4, { replace: true }); // Advance to Loan Config/Selection
               saveDraft(4);
             }, 1500);
             return 100;
@@ -814,7 +961,7 @@ export default function Apply() {
             clearInterval(interval);
             setTimeout(() => {
               setIsSubmittingApplication(false);
-              setStep(8); // Proceed to Success Screen!
+              navigateToStep(8, { replace: true }); // Proceed to Success Screen!
             }, 2000);
             return 100;
           }
@@ -845,7 +992,7 @@ export default function Apply() {
 
   // Handle Loan Config Proceed
   const handleLoanConfigProceed = () => {
-    setStep(5); // Go to Document Upload & Selfie
+    navigateToStep(5); // Go to Document Upload & Selfie
     saveDraft(5);
   };
 
@@ -919,15 +1066,21 @@ export default function Apply() {
     }
   };
 
-  const handleSelfieFileUpload = (e) => {
+  const handleSelfieFileUpload = async (e) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        setSelfieImage(event.target.result);
-        saveDraftWithFile('selfieImage', event.target.result);
-      };
-      reader.readAsDataURL(file);
+    e.target.value = "";
+    if (!file) return;
+
+    setUploadError("");
+    setUploadingField("selfieImage");
+    try {
+      const fileObj = await prepareUploadFile(file, { imageOnly: true });
+      setSelfieImage(fileObj.data);
+      await saveDraftWithFile("selfieImage", fileObj.data);
+    } catch (err) {
+      console.warn("Failed to process selfie file:", err);
+      setUploadError(err.message || "Unable to read the selected photo. Please try a JPG or PNG image.");
+      setUploadingField(null);
     }
   };
 
@@ -937,7 +1090,7 @@ export default function Apply() {
       alert("Please upload PAN card, Aadhaar card front, and Aadhaar card back to proceed.");
       return;
     }
-    setStep(6);
+    navigateToStep(6);
     saveDraft(6);
   };
 
@@ -947,7 +1100,7 @@ export default function Apply() {
       alert("A verified selfie is a mandatory requirement to proceed with your application.");
       return;
     }
-    setStep(7);
+    navigateToStep(7);
     saveDraft(7);
   };
 
@@ -1092,9 +1245,9 @@ export default function Apply() {
               
               if (step === 4) {
                 setShowMobileSummary(false);
-                setStep(2); // Skip Step 3 loader when going back to keep state
+                navigateToStep(2, { replace: true }); // Skip Step 3 loader when going back to keep state
               } else {
-                setStep(step - 1);
+                navigateToStep(step - 1, { replace: true });
               }
             }}
             className="flex items-center gap-1.5 text-sm font-semibold text-brand-navy hover:text-brand-green transition-colors"
@@ -1715,21 +1868,32 @@ export default function Apply() {
                 <h2 className="text-2xl font-display font-extrabold text-brand-navy mb-2">Upload KYC Files</h2>
                 <p className="text-slate-500 text-sm mb-6">Attach pictures or PDFs of your official credentials for high-speed automated approval.</p>
 
+                {uploadError && (
+                  <div className="mb-4 flex items-center gap-2 text-red-600 text-xs font-semibold p-3 bg-red-50 border border-red-100 rounded-xl">
+                    <AlertCircle size={15} className="shrink-0" />
+                    <span>{uploadError}</span>
+                  </div>
+                )}
+
                 <div className="space-y-4">
                   {/* PAN Upload */}
                   <div className="space-y-1">
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-400">PAN Card Front Upload *</span>
                     <div className="flex flex-col gap-2">
                       <label className="flex items-center gap-3 p-4 border border-dashed border-slate-200 hover:border-brand-green hover:bg-brand-green/5 rounded-2xl cursor-pointer transition-all">
-                        <Upload size={18} className="text-slate-400" />
+                        {uploadingField === 'panCard' ? (
+                          <Loader2 size={18} className="text-brand-green animate-spin shrink-0" />
+                        ) : (
+                          <Upload size={18} className="text-slate-400 shrink-0" />
+                        )}
                         <span className="text-xs font-semibold text-slate-500 truncate flex-1">
-                          {panFile ? panFile.name : "Select or drag file (PDF, JPG, PNG)"}
+                          {uploadingField === 'panCard' ? "Compressing & uploading..." : (panFile ? panFile.name : "Select or drag file (PDF, JPG, PNG)")}
                         </span>
                         <input 
                           type="file" 
-                          accept=".pdf,.jpg,.jpeg,.png"
-                          onChange={(e) => handleFileChange(e.target.files?.[0], setPanFile, 'panCard')}
-                          className="hidden" 
+                          accept="image/*,application/pdf,.pdf,.jpg,.jpeg,.png"
+                          onChange={(e) => handleFileChange(e, setPanFile, 'panCard')}
+                          className="sr-only" 
                         />
                       </label>
                       {panFile && panFile.data && (
@@ -1766,15 +1930,19 @@ export default function Apply() {
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Aadhaar Card Front *</span>
                     <div className="flex flex-col gap-2">
                       <label className="flex items-center gap-3 p-4 border border-dashed border-slate-200 hover:border-brand-green hover:bg-brand-green/5 rounded-2xl cursor-pointer transition-all">
-                        <Upload size={18} className="text-slate-400" />
+                        {uploadingField === 'aadhaarFront' ? (
+                          <Loader2 size={18} className="text-brand-green animate-spin shrink-0" />
+                        ) : (
+                          <Upload size={18} className="text-slate-400 shrink-0" />
+                        )}
                         <span className="text-xs font-semibold text-slate-500 truncate flex-1">
-                          {aadhaarFrontFile ? aadhaarFrontFile.name : "Select Aadhaar Card Front Side"}
+                          {uploadingField === 'aadhaarFront' ? "Compressing & uploading..." : (aadhaarFrontFile ? aadhaarFrontFile.name : "Select Aadhaar Card Front Side")}
                         </span>
                         <input 
                           type="file" 
-                          accept=".pdf,.jpg,.jpeg,.png"
-                          onChange={(e) => handleFileChange(e.target.files?.[0], setAadhaarFrontFile, 'aadhaarFront')}
-                          className="hidden" 
+                          accept="image/*,application/pdf,.pdf,.jpg,.jpeg,.png"
+                          onChange={(e) => handleFileChange(e, setAadhaarFrontFile, 'aadhaarFront')}
+                          className="sr-only" 
                         />
                       </label>
                       {aadhaarFrontFile && aadhaarFrontFile.data && (
@@ -1811,15 +1979,19 @@ export default function Apply() {
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Aadhaar Card Back *</span>
                     <div className="flex flex-col gap-2">
                       <label className="flex items-center gap-3 p-4 border border-dashed border-slate-200 hover:border-brand-green hover:bg-brand-green/5 rounded-2xl cursor-pointer transition-all">
-                        <Upload size={18} className="text-slate-400" />
+                        {uploadingField === 'aadhaarBack' ? (
+                          <Loader2 size={18} className="text-brand-green animate-spin shrink-0" />
+                        ) : (
+                          <Upload size={18} className="text-slate-400 shrink-0" />
+                        )}
                         <span className="text-xs font-semibold text-slate-500 truncate flex-1">
-                          {aadhaarBackFile ? aadhaarBackFile.name : "Select Aadhaar Card Back Side"}
+                          {uploadingField === 'aadhaarBack' ? "Compressing & uploading..." : (aadhaarBackFile ? aadhaarBackFile.name : "Select Aadhaar Card Back Side")}
                         </span>
                         <input 
                           type="file" 
-                          accept=".pdf,.jpg,.jpeg,.png"
-                          onChange={(e) => handleFileChange(e.target.files?.[0], setAadhaarBackFile, 'aadhaarBack')}
-                          className="hidden" 
+                          accept="image/*,application/pdf,.pdf,.jpg,.jpeg,.png"
+                          onChange={(e) => handleFileChange(e, setAadhaarBackFile, 'aadhaarBack')}
+                          className="sr-only" 
                         />
                       </label>
                       {aadhaarBackFile && aadhaarBackFile.data && (
@@ -1856,15 +2028,19 @@ export default function Apply() {
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Nominee ID Document (Aadhaar / PAN / Voter ID) *</span>
                     <div className="flex flex-col gap-2">
                       <label className="flex items-center gap-3 p-4 border border-dashed border-slate-200 hover:border-brand-green hover:bg-brand-green/5 rounded-2xl cursor-pointer transition-all">
-                        <Upload size={18} className="text-slate-400" />
+                        {uploadingField === 'nomineeDoc' ? (
+                          <Loader2 size={18} className="text-brand-green animate-spin shrink-0" />
+                        ) : (
+                          <Upload size={18} className="text-slate-400 shrink-0" />
+                        )}
                         <span className="text-xs font-semibold text-slate-500 truncate flex-1">
-                          {nomineeDocFile ? nomineeDocFile.name : "Select Nominee ID Proof"}
+                          {uploadingField === 'nomineeDoc' ? "Compressing & uploading..." : (nomineeDocFile ? nomineeDocFile.name : "Select Nominee ID Proof")}
                         </span>
                         <input 
                           type="file" 
-                          accept=".pdf,.jpg,.jpeg,.png"
-                          onChange={(e) => handleFileChange(e.target.files?.[0], setNomineeDocFile, 'nomineeDoc')}
-                          className="hidden" 
+                          accept="image/*,application/pdf,.pdf,.jpg,.jpeg,.png"
+                          onChange={(e) => handleFileChange(e, setNomineeDocFile, 'nomineeDoc')}
+                          className="sr-only" 
                         />
                       </label>
                       {nomineeDocFile && nomineeDocFile.data && (
@@ -1909,7 +2085,7 @@ export default function Apply() {
               <div className="flex flex-col sm:flex-row gap-3 mt-6">
                 <button
                   type="button"
-                  onClick={() => setStep(4)}
+                  onClick={() => navigateToStep(4, { replace: true })}
                   className="flex-1 py-4 border border-slate-200 hover:bg-slate-50 text-brand-navy font-bold rounded-2xl transition-all flex items-center justify-center gap-2 cursor-pointer text-sm"
                 >
                   <ArrowLeft size={16} /> Back to Config
@@ -1917,14 +2093,14 @@ export default function Apply() {
                 <button
                   type="button"
                   onClick={handleKycProceed}
-                  disabled={!panFile || !aadhaarFrontFile || !aadhaarBackFile}
+                  disabled={!panFile || !aadhaarFrontFile || !aadhaarBackFile || Boolean(uploadingField)}
                   className={`flex-[2] py-4 font-bold rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 text-sm ${
-                    panFile && aadhaarFrontFile && aadhaarBackFile
+                    panFile && aadhaarFrontFile && aadhaarBackFile && !uploadingField
                       ? "bg-brand-navy hover:bg-brand-navy/95 text-white cursor-pointer"
                       : "bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300 pointer-events-none"
                   }`}
                 >
-                  Proceed to Selfie <ArrowRight size={16} />
+                  {uploadingField ? "Uploading File..." : <>Proceed to Selfie <ArrowRight size={16} /></>}
                 </button>
               </div>
             </motion.div>
@@ -1977,6 +2153,7 @@ export default function Apply() {
                 <div className="flex flex-col gap-3 max-w-xs mx-auto">
                   {cameraActive ? (
                     <button 
+                      type="button"
                       onClick={capturePhoto}
                       className="bg-brand-green text-white font-bold py-3 px-6 rounded-2xl shadow-lg hover:bg-brand-green/90 transition-all flex items-center justify-center gap-2"
                     >
@@ -1984,6 +2161,7 @@ export default function Apply() {
                     </button>
                   ) : (
                     <button 
+                      type="button"
                       onClick={startCamera}
                       className="bg-brand-navy hover:bg-brand-navy/95 text-white font-bold py-3 px-6 rounded-2xl shadow-md transition-all flex items-center justify-center gap-2"
                     >
@@ -1997,17 +2175,19 @@ export default function Apply() {
                     <div className="flex-grow border-t border-slate-200"></div>
                   </div>
 
-                  <label className="bg-white border border-slate-200 text-slate-600 font-semibold py-2.5 px-4 rounded-xl cursor-pointer hover:bg-slate-100 text-xs transition-all">
-                    Browse Selfie Photo File
+                  <label className="bg-white border border-slate-200 text-slate-600 font-semibold py-2.5 px-4 rounded-xl cursor-pointer hover:bg-slate-100 text-xs transition-all flex items-center justify-center gap-2">
+                    {uploadingField === 'selfieImage' && <Loader2 size={14} className="animate-spin text-brand-green" />}
+                    <span>{uploadingField === 'selfieImage' ? "Compressing & uploading..." : "Browse Selfie Photo File"}</span>
                     <input 
                       type="file" 
                       accept="image/*"
                       onChange={handleSelfieFileUpload}
-                      className="hidden" 
+                      className="sr-only" 
                     />
                   </label>
 
                   {cameraError && <p className="text-[10px] text-red-500 font-bold mt-1 leading-normal">{cameraError}</p>}
+                  {uploadError && <p className="text-[11px] text-red-600 font-bold mt-1 leading-normal">{uploadError}</p>}
                 </div>
               </div>
 
@@ -2017,7 +2197,7 @@ export default function Apply() {
                   type="button"
                   onClick={() => {
                     if (cameraActive) stopCamera();
-                    setStep(5);
+                    navigateToStep(5, { replace: true });
                   }}
                   className="flex-1 py-4 border border-slate-200 bg-white hover:bg-slate-50 text-brand-navy font-bold rounded-2xl transition-all flex items-center justify-center gap-2 cursor-pointer text-sm"
                 >
@@ -2026,14 +2206,14 @@ export default function Apply() {
                 <button
                   type="button"
                   onClick={handleUploadsProceed}
-                  disabled={!selfieImage}
+                  disabled={!selfieImage || Boolean(uploadingField)}
                   className={`flex-[2] py-4 rounded-2xl font-bold flex items-center justify-center gap-2 transition-all duration-300 text-sm ${
-                    selfieImage 
+                    selfieImage && !uploadingField
                       ? "bg-brand-green text-white hover:bg-brand-green/90 shadow-lg hover:shadow-xl active:scale-98 cursor-pointer" 
                       : "bg-slate-200 text-slate-400 cursor-not-allowed"
                   }`}
                 >
-                  Proceed to Bank <ArrowRight size={16} />
+                  {uploadingField === 'selfieImage' ? "Uploading Selfie..." : <>Proceed to Bank <ArrowRight size={16} /></>}
                 </button>
               </div>
             </motion.div>
@@ -2267,7 +2447,7 @@ export default function Apply() {
                 <div className="flex flex-col sm:flex-row gap-3 pt-3">
                   <button
                     type="button"
-                    onClick={() => setStep(6)}
+                    onClick={() => navigateToStep(6, { replace: true })}
                     className="flex-1 py-4 border border-slate-200 bg-white hover:bg-slate-50 text-brand-navy font-bold rounded-2xl transition-all flex items-center justify-center gap-2 cursor-pointer text-sm"
                   >
                     <ArrowLeft size={16} /> Back to Selfie
@@ -2436,7 +2616,7 @@ export default function Apply() {
                       <button
                         onClick={() => {
                           setSubmitError(null);
-                          setStep(7);
+                          navigateToStep(7, { replace: true });
                           setIsSubmittingApplication(false);
                         }}
                         className="mt-4 px-6 py-2.5 bg-brand-navy hover:bg-brand-navy/90 text-white rounded-xl font-bold text-xs transition-all active:scale-95 cursor-pointer"
